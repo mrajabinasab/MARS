@@ -99,4 +99,4 @@ reproduces every number, table and figure of the paper; `--quick` uses fewer rep
 
 MIT, see `LICENSE`.
 
-The critical difference diagram is inspired by https://github.com/hfawaz/cd-diagram.
+The critical difference diagram visualization is inspired by https://github.com/hfawaz/cd-diagram.
