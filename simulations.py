@@ -1,62 +1,93 @@
+"""Data-generating models for the MARS experiments.
+
+Scenarios S1 to S7 (illustrations with a known best method), Scenario 8 (multi-method competition), and the
+data-generating processes of the factorial study. All values are accuracies (higher is better).
+"""
 import io
+import numpy as np
 import pandas as pd
+from scipy.stats import rankdata
+
+N = 40
 
 
-def s1_magnitude():
-    rows = []
-    for i in range(40):
-        v = {"A": 0.95, "B": 0.50, "C": 0.3} if i < 20 else {"B": 0.95, "A": 0.94, "C": 0.3}
-        for m, a in v.items():
-            rows.append({"dataset_name": f"D{i}", "classifier_name": m, "accuracy": a})
-    return pd.DataFrame(rows)
+def _b(rng, lo=0.55, hi=0.85):
+    return rng.uniform(lo, hi, (N, 1))
 
 
-def s2_consistency():
-    rows = []
-    for i in range(40):
-        v = {"A": 0.81, "B": 0.80, "C": 0.2} if i < 30 else {"B": 0.95, "A": 0.10, "C": 0.08}
-        for m, a in v.items():
-            rows.append({"dataset_name": f"D{i}", "classifier_name": m, "accuracy": a})
-    return pd.DataFrame(rows)
+def s1_magnitude(rng):
+    b, half = _b(rng), np.arange(N)[:, None] < N // 2
+    X = np.hstack([b, np.where(half, b - 0.30, b + 0.005), b - 0.40])
+    return X + 0.001 * rng.standard_normal(X.shape)
 
 
-def s3_stability():
-    rows = []
-    for i in range(40):
-        v = {"B": 0.9, "A": 0.70, "C": 0.5} if i < 20 else {"A": 0.70, "B": 0.1, "C": 0.5}
-        for m, a in v.items():
-            rows.append({"dataset_name": f"D{i}", "classifier_name": m, "accuracy": a})
-    return pd.DataFrame(rows)
+def _pick(rng, n):
+    """Indicator of exactly n of the N datasets, chosen at random."""
+    return (np.argsort(np.argsort(rng.random(N))) < n)[:, None]
 
 
-def s4_noise():
-    rows = []
-    for i in range(40):
-        v = (
-            {"B": 0.8500, "A": 0.8499, "C": 0.75}
-            if i < 30
-            else {"A": 0.90, "C": 0.75, "B": 0.15}
-        )
-        for m, a in v.items():
-            rows.append({"dataset_name": f"D{i}", "classifier_name": m, "accuracy": a})
-    return pd.DataFrame(rows)
+def s2_consistency(rng):
+    b, fail = _b(rng), _pick(rng, 11)
+    X = np.hstack([np.where(fail, b - 0.50, b + 0.03), b, b - 0.35])
+    return X + 0.01 * rng.standard_normal(X.shape)
 
 
-def s5_survivor():
-    rows = []
-    for i in range(40):
-        v = (
-            {"A": 0.950, "B": 0.951, "C": 0.952}
-            if i < 30
-            else {"A": 0.940, "B": 0.400, "C": 0.350}
-        )
-        for m, a in v.items():
-            rows.append({"dataset_name": f"D{i}", "classifier_name": m, "accuracy": a})
-    return pd.DataFrame(rows)
+def s2_consistency_v1(rng):
+    """First version of Scenario 2, kept for the framework figure (Figure 1)."""
+    b, fail = _b(rng), rng.random((N, 1)) < 0.25
+    X = np.hstack([np.where(fail, b - 0.50, b + 0.01), b, b - 0.35])
+    return X + 0.01 * rng.standard_normal(X.shape)
 
 
-# Scenario 6 — Competition — benchmark_structured.csv embedded inline
-_COMPETITION_CSV = """dataset_name,classifier_name,accuracy
+def s3_stability(rng):
+    b, win = _b(rng), _pick(rng, 28)
+    X = np.hstack([b, np.where(win, b + 0.10, b - 0.45), b - 0.30])
+    return X + 0.01 * rng.standard_normal(X.shape)
+
+
+def s4_noise(rng):
+    b, fail = _b(rng), rng.random((N, 1)) < 0.25
+    X = np.hstack([b, np.where(fail, b - 0.50, b + 0.0002), b - 0.10])
+    return X + 0.0001 * rng.standard_normal(X.shape)
+
+
+def s5_survivor(rng):
+    edge, b = rng.random((N, 1)) < 0.25, rng.uniform(0.94, 0.96, (N, 1))
+    easy = np.hstack([b, b + 0.001, b + 0.002]) + 0.0003 * rng.standard_normal((N, 3))
+    hard = np.hstack([np.full((N, 1), 0.94), np.full((N, 1), 0.40), np.full((N, 1), 0.35)])
+    return np.where(edge, hard + 0.01 * rng.standard_normal((N, 3)), easy)
+
+
+def s6_failures(rng):
+    """Random failures: every method fails on a dataset with probability 0.1, independently, and loses 0.5.
+    A is better than B by 0.02 on every dataset, so it also has the highest expected accuracy."""
+    b = _b(rng)
+    X = np.hstack([b + 0.02, b, b - 0.10]) + 0.01 * rng.standard_normal((N, 3))
+    return X - 0.50 * (rng.random((N, 3)) < 0.10)
+
+
+def s7_scales(rng):
+    """Heterogeneous scales: 32 easy datasets with spread s = 0.02 and 8 hard ones with s = 0.15. In units of its
+    dataset's spread, A is ahead of B by 1 on the easy datasets and B ahead of A by 1 on the hard ones, with random
+    differences (standard normal in the same units). A is the best method in every scale-free sense, B has the higher
+    expected raw accuracy."""
+    hard = np.arange(N)[:, None] < 8
+    s = np.where(hard, 0.15, 0.02)
+    b = np.where(hard, rng.uniform(0.55, 0.75, (N, 1)), rng.uniform(0.85, 0.93, (N, 1)))
+    theta = np.where(hard, [0.0, 1.0, -2.0], [1.0, 0.0, -2.0])
+    return b + s * (theta + rng.standard_normal((N, 3)))
+
+
+BASE8 = np.array([0.92, 0.90, 0.89, 0.85, 0.82, 0.78, 0.75, 0.60])
+
+
+def s8_competition_model(rng):
+    X = BASE8 + rng.normal(0, 0.05, (N, 1)) + rng.normal(0, 0.02, (N, len(BASE8)))
+    return np.clip(X, 0, 1)
+
+
+# Scenario 8 exactly as used in the paper (one draw of the model above), embedded inline
+_COMPETITION_CSV = """observation,subject,value
 DS_01,A,0.9222293461175648
 DS_01,B,0.8941737340648716
 DS_01,C,0.8739609662676777
@@ -379,5 +410,85 @@ DS_40,G,0.7667052417929995
 DS_40,Baseline,0.5898644816976791
 """
 
-def s6_competition():
+
+
+
+def s8_competition_paper():
     return pd.read_csv(io.StringIO(_COMPETITION_CSV))
+
+
+def make_frame(X, names):
+    """(N, k) matrix -> long format with columns observation, subject, value."""
+    return pd.DataFrame({"observation": np.repeat([f"D{i:02d}" for i in range(len(X))], len(names)),
+                         "subject": np.tile(names, len(X)), "value": np.clip(X, 0, 1).ravel()})
+
+
+ABC, S8N = list("ABC"), list("ABCDEFG") + ["Baseline"]
+# best: index of the truly best method (highest expected accuracy)
+SCENARIOS = {
+    "S1": dict(title="Magnitude", gen=s1_magnitude, names=ABC, best=0),
+    "S2": dict(title="Consistency", gen=s2_consistency, names=ABC, best=1),
+    "S3": dict(title="Stability", gen=s3_stability, names=ABC, best=0),
+    "S4": dict(title="Noise", gen=s4_noise, names=ABC, best=0),
+    "S5": dict(title="Survivor", gen=s5_survivor, names=ABC, best=0),
+    # The diagram of S6 shows the first draw from SEED + 5 on in which the mean prefers B (seed 2036); the mean does
+    # so in about 30% of the draws (replicate study).
+    "S6": dict(title="Failures", gen=s6_failures, names=ABC, best=0, seed=2036),
+    # S7: the best method (A) is defined in units of each dataset's spread, not by expected raw accuracy.
+    "S7": dict(title="Scales", gen=s7_scales, names=ABC, best=0),
+    "S8": dict(title="Competition", gen=s8_competition_model, names=S8N, best=0),
+}
+
+
+# ----------------------------------------------------------------------------------------------
+# Factorial study: dataset difficulty b_i ~ U(0.55, 0.9), dataset noise level sigma_i log-uniform on
+# [0.005, 0.03], typical effects mu_j equally spaced on [0, -0.05]; failures subtract U(0.2, 0.5).
+# ----------------------------------------------------------------------------------------------
+DGPS = ["null", "graded", "heavy_tails", "winners_curse", "fragile_leaders", "ceiling"]
+
+
+def factorial_gen(dgp, k, n, rng):
+    b = rng.uniform(0.55, 0.9, (n, 1))
+    sig = np.exp(rng.uniform(np.log(0.005), np.log(0.03), (n, 1)))
+    mu, pi, bonus = -0.05 * np.arange(k) / (k - 1), np.zeros(k), np.zeros(k)
+    if dgp == "null":                                   # identical methods, 10% random failures
+        mu, pi = np.zeros(k), np.full(k, 0.1)
+    if dgp == "winners_curse":                          # method 1: +0.015 typically, fails on 20% of datasets
+        bonus[0], pi[0] = 0.015, 0.2
+    if dgp == "fragile_leaders":                        # the better a method typically is, the more often it fails
+        pi = 0.25 * (1 - np.arange(k) / (k - 1))
+    if dgp == "heavy_tails":
+        noise = rng.standard_t(2, (n, k)) * sig / np.sqrt(2)
+    else:
+        noise = rng.standard_normal((n, k)) * sig
+    X = b + mu + bonus + noise
+    X = X - (rng.random((n, k)) < pi) * rng.uniform(0.2, 0.5, (n, k))
+    if dgp == "ceiling":                                # half of the datasets saturate; tiny reversed differences
+        easy = rng.random(n) < 0.5
+        X[easy] = 0.99 - 0.002 * np.arange(k)[::-1] / (k - 1) + 0.001 * rng.standard_normal((easy.sum(), k))
+    return np.clip(X, 0, 1)
+
+
+def factorial_truth(dgp, k, rng, n=100_000):
+    """Two notions of superiority: T1 expected accuracy (magnitude), T2 expected rank (frequency); higher is better."""
+    X = np.vstack([factorial_gen(dgp, k, n // 20, rng) for _ in range(20)])
+    return X.mean(axis=0), -rankdata(-X, axis=1).mean(axis=0)
+
+
+def null_gen(kind, n, k, rng):
+    """Null models for the calibration study (all methods exchangeable)."""
+    if kind == "uniform":
+        return rng.random((n, k))
+    if kind == "ceiling":
+        return rng.beta(30, 1.5, (n, k))
+    if kind == "ties":
+        return np.round(rng.beta(8, 2, (n, k)), 2)
+    if kind == "failures":
+        b = rng.uniform(0.5, 0.9, (n, 1))
+        s = np.exp(rng.uniform(np.log(0.002), np.log(0.05), (n, 1)))
+        X = b + s * rng.standard_normal((n, k))
+        return np.clip(X - (rng.random((n, k)) < 0.15) * rng.uniform(0.2, 0.5, (n, k)), 0, 1)
+    raise ValueError(kind)
+
+
+NULL_KINDS = ["uniform", "ceiling", "ties", "failures"]
